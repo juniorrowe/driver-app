@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+<title>Driver Trips</title>
+<style>
+  :root {
+    --bg: #0f1724;
+    --card: #1b2638;
+    --card2: #22304a;
+    --text: #e8edf5;
+    --muted: #93a2b8;
+    --accent: #3b82f6;
+    --green: #22c55e;
+    --orange: #f59e0b;
+    --purple: #a855f7;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  .wrap { max-width: 480px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 1.4rem; margin: 4px 0 20px; text-align: center; }
+  .card {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 14px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+  }
+  label { display: block; font-size: 0.9rem; color: var(--muted); margin: 14px 0 6px; }
+  input[type=text], input[type=password], input[type=tel] {
+    width: 100%;
+    padding: 14px;
+    font-size: 1.1rem;
+    border-radius: 10px;
+    border: 1px solid #30415c;
+    background: var(--card2);
+    color: var(--text);
+  }
+  button {
+    width: 100%;
+    padding: 15px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    border: none;
+    border-radius: 10px;
+    background: var(--accent);
+    color: white;
+    margin-top: 16px;
+    cursor: pointer;
+  }
+  button:active { opacity: 0.8; }
+  button.secondary { background: var(--card2); color: var(--text); }
+  button.small { width: auto; padding: 10px 16px; font-size: 0.95rem; margin-top: 10px; }
+  button:disabled { opacity: 0.5; }
+  .error {
+    background: #3a1f23;
+    color: #ffb4b4;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-top: 14px;
+    font-size: 0.95rem;
+    display: none;
+  }
+  .error.show { display: block; }
+  .topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+  .topbar .who { font-size: 0.95rem; color: var(--muted); }
+  .topbar button { width: auto; margin: 0; padding: 8px 14px; font-size: 0.9rem; background: var(--card2); }
+  .trip-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .trip-head .customer { font-size: 1.1rem; font-weight: 700; }
+  .badge {
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .badge.assigned { background: #30415c; color: #cfe0ff; }
+  .badge.confirmed { background: #5a3d0f; color: #ffd48a; }
+  .badge.picked_up { background: #3d2a5a; color: #ddb8ff; }
+  .badge.delivered { background: #163f24; color: #8ff0ac; }
+  .route { margin-top: 10px; font-size: 1rem; }
+  .route .arrow { color: var(--muted); margin: 0 6px; }
+  .route a { color: var(--accent); text-decoration: none; }
+  .route a:hover { text-decoration: underline; }
+  .meta { margin-top: 8px; font-size: 0.9rem; color: var(--muted); }
+  .history { margin-top: 8px; font-size: 0.85rem; color: var(--muted); line-height: 1.6; }
+  .bill-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
+  .bill-row .label { font-size: 0.9rem; color: var(--muted); margin-bottom: 8px; }
+  .bill-ok { color: #8ff0ac; font-size: 0.95rem; }
+  input[type=file] {
+    width: 100%;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
+  .spin {
+    text-align: center;
+    color: var(--muted);
+    padding: 20px;
+    font-size: 0.95rem;
+  }
+  .refresh-row { text-align: center; margin: 6px 0 18px; }
+  .refresh-row button { width: auto; padding: 9px 18px; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+
+<script>
+const SUPABASE_URL = "https://ttmgkpqhgcjivhgwcufq.supabase.co";
+const SUPABASE_KEY = "sb_publishable_Gtu1mIuXOoiNPDV6597vBA_nHpRL5Xz";
+
+let session = null; // { name, pin }
+let trips = [];
+let busy = false;
+
+function el(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html.trim();
+  return t.content.firstChild;
+}
+
+async function callRpc(fn, params) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: {
+      "apikey": SUPABASE_KEY,
+      "Authorization": "Bearer " + SUPABASE_KEY,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(params)
+  });
+  if (!res.ok) {
+    let msg = "Something went wrong. Please try again.";
+    try {
+      const err = await res.json();
+      if (err && err.message) msg = err.message;
+    } catch (e) {}
+    throw new Error(msg);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+async function uploadBill(file, tripId) {
+  const ext = (file.name.split(".").pop() || "dat").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const safeName = session.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const path = `${safeName}/${tripId}_${Date.now()}.${ext || "dat"}`;
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/delivery-bills/${path}`, {
+    method: "POST",
+    headers: {
+      "apikey": SUPABASE_KEY,
+      "Authorization": "Bearer " + SUPABASE_KEY,
+      "Content-Type": file.type || "application/octet-stream"
+    },
+    body: file
+  });
+  if (!res.ok) throw new Error("Upload failed. Please check your connection and try again.");
+  return path;
+}
+
+function friendlyError(msg) {
+  if (msg === "Invalid driver or PIN") {
+    return "We couldn't find that name and PIN together. Check the spelling of your name and try again.";
+  }
+  return msg;
+}
+
+function statusLabel(s) {
+  return {
+    assigned: "Needs your confirmation",
+    confirmed: "Confirmed — head to pickup",
+    picked_up: "Picked up — en route",
+    delivered: "Delivered"
+  }[s] || s;
+}
+
+function fmtDate(d) {
+  if (!d) return "";
+  const dt = new Date(d + "T00:00:00");
+  if (isNaN(dt)) return d;
+  return dt.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+function fmtTimestamp(ts) {
+  if (!ts) return "";
+  const dt = new Date(ts);
+  if (isNaN(dt)) return ts;
+  return dt.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function renderHistoryLines(t) {
+  const lines = [];
+  if (t.confirmed_at) lines.push("Confirmed " + fmtTimestamp(t.confirmed_at));
+  if (t.picked_up_at) lines.push("Picked up " + fmtTimestamp(t.picked_up_at));
+  if (t.delivered_at) lines.push("Delivered " + fmtTimestamp(t.delivered_at));
+  if (!lines.length) return "";
+  return `<div class="history">${lines.map(escapeHtml).join("<br>")}</div>`;
+}
+
+function render() {
+  const app = document.getElementById("app");
+  app.innerHTML = "";
+  if (!session) {
+    app.appendChild(renderLogin());
+  } else {
+    app.appendChild(renderTrips());
+  }
+}
+
+function renderLogin() {
+  const wrap = el(`
+    <div>
+      <h1>Driver Trips</h1>
+      <div class="card">
+        <label for="f-name">Your name</label>
+        <input type="text" id="f-name" autocomplete="name" placeholder="Exactly as on your trips">
+        <label for="f-pin">PIN</label>
+        <input type="password" id="f-pin" inputmode="numeric" autocomplete="off" placeholder="····" maxlength="12">
+        <button id="btn-login">Log In</button>
+        <div class="error" id="login-error"></div>
+      </div>
+    </div>
+  `);
+  wrap.querySelector("#btn-login").addEventListener("click", doLogin);
+  wrap.querySelector("#f-pin").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doLogin();
+  });
+  return wrap;
+}
+
+async function doLogin() {
+  if (busy) return;
+  const name = document.getElementById("f-name").value.trim();
+  const pin = document.getElementById("f-pin").value.trim();
+  const errBox = document.getElementById("login-error");
+  errBox.classList.remove("show");
+  if (!name || !pin) {
+    errBox.textContent = "Please enter your name and PIN.";
+    errBox.classList.add("show");
+    return;
+  }
+  busy = true;
+  const btn = document.getElementById("btn-login");
+  btn.disabled = true;
+  btn.textContent = "Checking…";
+  try {
+    const data = await callRpc("get_my_trips", { p_driver_name: name, p_pin: pin });
+    session = { name, pin };
+    trips = data || [];
+    render();
+  } catch (e) {
+    errBox.textContent = friendlyError(e.message);
+    errBox.classList.add("show");
+    btn.disabled = false;
+    btn.textContent = "Log In";
+  }
+  busy = false;
+}
+
+function logout() {
+  session = null;
+  trips = [];
+  render();
+}
+
+async function refreshTrips() {
+  const app = document.getElementById("app");
+  app.appendChild(el(`<div class="spin" id="spin-note">Refreshing…</div>`));
+  try {
+    trips = await callRpc("get_my_trips", { p_driver_name: session.name, p_pin: session.pin });
+  } catch (e) {
+    alert(friendlyError(e.message));
+  }
+  render();
+}
+
+function renderTrips() {
+  const wrap = el(`<div></div>`);
+  const top = el(`
+    <div class="topbar">
+      <div class="who">Hi, ${escapeHtml(session.name)}</div>
+      <button id="btn-logout">Log out</button>
+    </div>
+  `);
+  top.querySelector("#btn-logout").addEventListener("click", logout);
+  wrap.appendChild(top);
+
+  const refreshRow = el(`
+    <div class="refresh-row"><button class="secondary small" id="btn-refresh">Refresh</button></div>
+  `);
+  refreshRow.querySelector("#btn-refresh").addEventListener("click", refreshTrips);
+  wrap.appendChild(refreshRow);
+
+  if (!trips.length) {
+    wrap.appendChild(el(`<div class="empty">No trips assigned to you right now.</div>`));
+    return wrap;
+  }
+
+  for (const t of trips) {
+    wrap.appendChild(renderTripCard(t));
+  }
+  return wrap;
+}
+
+function escapeHtml(s) {
+  const d = document.createElement("div");
+  d.textContent = s == null ? "" : String(s);
+  return d.innerHTML;
+}
+
+function mapsLinkHtml(address) {
+  const text = (address || "").trim();
+  if (!text) return "?";
+  const url = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(text);
+  return `<a href="${url}" target="_blank" rel="noopener">${escapeHtml(text)}</a>`;
+}
+
+function renderTripCard(t) {
+  const card = el(`
+    <div class="card">
+      <div class="trip-head">
+        <div class="customer">${escapeHtml(t.customer || "Trip #" + t.trip_id)}</div>
+        <div class="badge ${t.status}">${statusLabel(t.status).split(" — ")[0]}</div>
+      </div>
+      <div class="route">${mapsLinkHtml(t.origin)}<span class="arrow">→</span>${mapsLinkHtml(t.destination)}</div>
+      <div class="meta">
+        ${t.pickup_date ? "Pickup " + fmtDate(t.pickup_date) : ""}${t.pickup_time ? " · " + escapeHtml(t.pickup_time) : ""}
+        ${t.miles ? " · " + escapeHtml(String(t.miles)) + " mi" : ""}
+      </div>
+      ${renderHistoryLines(t)}
+    </div>
+  `);
+
+  const body = card; // append actions directly into the card
+
+  if (t.status === "assigned") {
+    const btn = el(`<button>Confirm This Trip</button>`);
+    btn.addEventListener("click", () => doAction("confirm_trip", t.trip_id, btn, "Confirming…"));
+    body.appendChild(btn);
+  } else if (t.status === "confirmed") {
+    const btn = el(`<button>Mark Picked Up</button>`);
+    btn.addEventListener("click", () => doAction("mark_picked_up", t.trip_id, btn, "Saving…"));
+    body.appendChild(btn);
+  } else if (t.status === "picked_up") {
+    const btn = el(`<button>Mark Delivered</button>`);
+    btn.addEventListener("click", () => doAction("mark_delivered", t.trip_id, btn, "Saving…"));
+    body.appendChild(btn);
+  }
+
+  if (t.status === "picked_up" || t.status === "delivered") {
+    body.appendChild(renderBillRow(t));
+  }
+
+  const err = el(`<div class="error"></div>`);
+  body.appendChild(err);
+  card._errBox = err;
+
+  return card;
+}
+
+function renderBillRow(t) {
+  const row = el(`
+    <div class="bill-row">
+      <div class="label">Delivery bill (photo or PDF)</div>
+    </div>
+  `);
+  if (t.bill_path) {
+    row.appendChild(el(`<div class="bill-ok">✓ Attached</div>`));
+    row.appendChild(el(`<div class="label" style="margin-top:8px;">Attach a different file</div>`));
+  }
+  const input = el(`<input type="file" accept="image/*,application/pdf" capture="environment">`);
+  input.addEventListener("change", async () => {
+    if (!input.files || !input.files[0]) return;
+    const file = input.files[0];
+    const card = input.closest(".card");
+    const errBox = card ? card._errBox : null;
+    input.disabled = true;
+    try {
+      const path = await uploadBill(file, t.trip_id);
+      await callRpc("attach_bill", { p_trip_id: t.trip_id, p_driver_name: session.name, p_pin: session.pin, p_bill_path: path });
+      await refreshTrips();
+    } catch (e) {
+      if (errBox) {
+        errBox.textContent = friendlyError(e.message);
+        errBox.classList.add("show");
+      }
+      input.disabled = false;
+    }
+  });
+  row.appendChild(input);
+  return row;
+}
+
+async function doAction(fn, tripId, btn, busyText) {
+  if (busy) return;
+  busy = true;
+  const card = btn.closest(".card");
+  const errBox = card ? card._errBox : null;
+  if (errBox) errBox.classList.remove("show");
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = busyText;
+  try {
+    await callRpc(fn, { p_trip_id: tripId, p_driver_name: session.name, p_pin: session.pin });
+    await refreshTrips();
+  } catch (e) {
+    if (errBox) {
+      errBox.textContent = friendlyError(e.message);
+      errBox.classList.add("show");
+    }
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+  busy = false;
+}
+
+render();
+</script>
+</body>
+</html>
