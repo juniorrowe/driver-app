@@ -343,7 +343,7 @@ function renderTrips() {
   wrap.appendChild(top);
 
   const refreshRow = el(`
-    <div class="refresh-row"><button class="secondary small" id="btn-refresh">Refresh</button></div>
+    <div class="refresh-row"><button class="secondary small" id="btn-refresh">Check for new trip</button></div>
   `);
   refreshRow.querySelector("#btn-refresh").addEventListener("click", refreshTrips);
   wrap.appendChild(refreshRow);
