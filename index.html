@@ -411,7 +411,7 @@ function renderTripCard(t) {
       <div class="meta">
         ${t.pickup_date ? "Pickup " + fmtDate(t.pickup_date) : ""}${t.pickup_time ? " · " + escapeHtml(t.pickup_time) : ""}
         ${t.miles ? " · " + escapeHtml(String(t.miles)) + " mi" : ""}
-        ${t.trailer ? " · " + escapeHtml(t.trailer) : ""}
+        ${t.trailer ? " · " + escapeHtml(t.trailer) + (t.trailer_size ? " " + escapeHtml(t.trailer_size) : "") : ""}
       </div>
       ${renderHistoryLines(t)}
       ${t.status === "cancelled" ? `<div class="cancel-alert">This trip was cancelled by dispatch.</div>` : ""}
