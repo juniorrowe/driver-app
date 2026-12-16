@@ -91,7 +91,9 @@
   }
   .badge.assigned { background: #30415c; color: #cfe0ff; }
   .badge.confirmed { background: #5a3d0f; color: #ffd48a; }
+  .badge.arrived_pickup { background: #0f4a3d; color: #8affd4; }
   .badge.picked_up { background: #3d2a5a; color: #ddb8ff; }
+  .badge.arrived_delivery { background: #4a0f3a; color: #ff8ad4; }
   .badge.delivered { background: #163f24; color: #8ff0ac; }
   .badge.cancelled { background: #3a1f23; color: #ffb4b4; }
   .route { margin-top: 10px; font-size: 1rem; }
@@ -198,7 +200,9 @@ function statusLabel(s) {
   return {
     assigned: "Needs your confirmation",
     confirmed: "Confirmed — head to pickup",
+    arrived_pickup: "Arrived at pickup — ready to load",
     picked_up: "Picked up — en route",
+    arrived_delivery: "Arrived at delivery — ready to unload",
     delivered: "Delivered",
     cancelled: "Cancelled"
   }[s] || s;
@@ -221,7 +225,9 @@ function fmtTimestamp(ts) {
 function renderHistoryLines(t) {
   const lines = [];
   if (t.confirmed_at) lines.push("Confirmed " + fmtTimestamp(t.confirmed_at));
+  if (t.arrived_pickup_at) lines.push("Arrived at pickup " + fmtTimestamp(t.arrived_pickup_at));
   if (t.picked_up_at) lines.push("Picked up " + fmtTimestamp(t.picked_up_at));
+  if (t.arrived_delivery_at) lines.push("Arrived at delivery " + fmtTimestamp(t.arrived_delivery_at));
   if (t.delivered_at) lines.push("Delivered " + fmtTimestamp(t.delivered_at));
   if (!lines.length) return "";
   return `<div class="history">${lines.map(escapeHtml).join("<br>")}</div>`;
@@ -401,16 +407,24 @@ function renderTripCard(t) {
     btn.addEventListener("click", () => doAction("confirm_trip", t.trip_id, btn, "Confirming…"));
     body.appendChild(btn);
   } else if (t.status === "confirmed") {
+    const btn = el(`<button>Arrived at Pickup</button>`);
+    btn.addEventListener("click", () => doAction("mark_arrived_pickup", t.trip_id, btn, "Saving…"));
+    body.appendChild(btn);
+  } else if (t.status === "arrived_pickup") {
     const btn = el(`<button>Mark Picked Up</button>`);
     btn.addEventListener("click", () => doAction("mark_picked_up", t.trip_id, btn, "Saving…"));
     body.appendChild(btn);
   } else if (t.status === "picked_up") {
+    const btn = el(`<button>Arrived at Delivery</button>`);
+    btn.addEventListener("click", () => doAction("mark_arrived_delivery", t.trip_id, btn, "Saving…"));
+    body.appendChild(btn);
+  } else if (t.status === "arrived_delivery") {
     const btn = el(`<button>Mark Delivered</button>`);
     btn.addEventListener("click", () => doAction("mark_delivered", t.trip_id, btn, "Saving…"));
     body.appendChild(btn);
   }
 
-  if (t.status === "picked_up" || t.status === "delivered") {
+  if (t.status === "picked_up" || t.status === "arrived_delivery" || t.status === "delivered") {
     body.appendChild(renderBillRow(t));
   }
 
