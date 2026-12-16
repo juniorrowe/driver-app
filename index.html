@@ -144,6 +144,25 @@ let session = null; // { name, pin }
 let trips = [];
 let busy = false;
 
+const SESSION_KEY = "driver_session";
+
+function saveSession(s) {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(s)); } catch (e) {}
+}
+
+function loadSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearSession() {
+  try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+}
+
 function el(html) {
   const t = document.createElement("template");
   t.innerHTML = html.trim();
@@ -282,6 +301,7 @@ async function doLogin() {
   try {
     const data = await callRpc("get_my_trips", { p_driver_name: name, p_pin: pin });
     session = { name, pin };
+    saveSession(session);
     trips = data || [];
     render();
   } catch (e) {
@@ -296,6 +316,7 @@ async function doLogin() {
 function logout() {
   session = null;
   trips = [];
+  clearSession();
   render();
 }
 
@@ -491,7 +512,27 @@ async function doAction(fn, tripId, btn, busyText) {
   busy = false;
 }
 
-render();
+async function init() {
+  const saved = loadSession();
+  if (!saved) {
+    render();
+    return;
+  }
+  session = saved;
+  const app = document.getElementById("app");
+  app.innerHTML = `<div class="spin">Loading your trips…</div>`;
+  try {
+    trips = await callRpc("get_my_trips", { p_driver_name: saved.name, p_pin: saved.pin });
+  } catch (e) {
+    session = null;
+    clearSession();
+    render();
+    return;
+  }
+  render();
+}
+
+init();
 </script>
 </body>
 </html>
