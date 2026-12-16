@@ -93,10 +93,23 @@
   .badge.confirmed { background: #5a3d0f; color: #ffd48a; }
   .badge.picked_up { background: #3d2a5a; color: #ddb8ff; }
   .badge.delivered { background: #163f24; color: #8ff0ac; }
+  .badge.cancelled { background: #3a1f23; color: #ffb4b4; }
   .route { margin-top: 10px; font-size: 1rem; }
   .route .arrow { color: var(--muted); margin: 0 6px; }
   .route a { color: var(--accent); text-decoration: none; }
   .route a:hover { text-decoration: underline; }
+  .route-full { margin-top: 4px; font-size: 0.85rem; color: var(--muted); }
+  .route-full a { color: var(--muted); text-decoration: none; }
+  .route-full a:hover { text-decoration: underline; }
+  .cancel-alert {
+    background: #3a1f23;
+    color: #ffb4b4;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-top: 12px;
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
   .meta { margin-top: 8px; font-size: 0.9rem; color: var(--muted); }
   .history { margin-top: 8px; font-size: 0.85rem; color: var(--muted); line-height: 1.6; }
   .bill-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
@@ -186,7 +199,8 @@ function statusLabel(s) {
     assigned: "Needs your confirmation",
     confirmed: "Confirmed — head to pickup",
     picked_up: "Picked up — en route",
-    delivered: "Delivered"
+    delivered: "Delivered",
+    cancelled: "Cancelled"
   }[s] || s;
 }
 
@@ -324,32 +338,65 @@ function escapeHtml(s) {
   return d.innerHTML;
 }
 
-function mapsLinkHtml(address) {
-  const text = (address || "").trim();
-  if (!text) return "?";
-  const url = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(text);
-  return `<a href="${url}" target="_blank" rel="noopener">${escapeHtml(text)}</a>`;
+function parseAddress(raw) {
+  if (!raw) return { street: "", city: "", state: "" };
+  try {
+    const d = JSON.parse(raw);
+    if (d && typeof d === "object" && !Array.isArray(d)) {
+      return { street: d.street || "", city: d.city || "", state: d.state || "" };
+    }
+  } catch (e) {}
+  return { street: "", city: String(raw), state: "" };
+}
+
+function addrSummary(a) {
+  if (a.city && a.state) return `${a.city}, ${a.state}`;
+  return a.city || a.state || "";
+}
+
+function addrFull(a) {
+  return [a.street, a.city, a.state].filter(Boolean).join(", ");
+}
+
+function mapsLinkHtml(displayText, queryText) {
+  if (!displayText) return "?";
+  const q = queryText || displayText;
+  const url = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
+  return `<a href="${url}" target="_blank" rel="noopener">${escapeHtml(displayText)}</a>`;
 }
 
 function renderTripCard(t) {
+  const originAddr = parseAddress(t.origin);
+  const destAddr = parseAddress(t.destination);
+  const originSummary = addrSummary(originAddr) || "?";
+  const destSummary = addrSummary(destAddr) || "?";
+  const originFull = originAddr.street ? addrFull(originAddr) : "";
+  const destFull = destAddr.street ? addrFull(destAddr) : "";
+
   const card = el(`
     <div class="card">
       <div class="trip-head">
         <div class="customer">${escapeHtml(t.customer || "Trip #" + t.trip_id)}</div>
         <div class="badge ${t.status}">${statusLabel(t.status).split(" — ")[0]}</div>
       </div>
-      <div class="route">${mapsLinkHtml(t.origin)}<span class="arrow">→</span>${mapsLinkHtml(t.destination)}</div>
+      <div class="route">${mapsLinkHtml(originSummary, originFull)}<span class="arrow">→</span>${mapsLinkHtml(destSummary, destFull)}</div>
+      ${(originFull || destFull) ? `<div class="route-full">${originFull ? mapsLinkHtml(originFull) : ""}<span class="arrow">→</span>${destFull ? mapsLinkHtml(destFull) : ""}</div>` : ""}
       <div class="meta">
         ${t.pickup_date ? "Pickup " + fmtDate(t.pickup_date) : ""}${t.pickup_time ? " · " + escapeHtml(t.pickup_time) : ""}
         ${t.miles ? " · " + escapeHtml(String(t.miles)) + " mi" : ""}
       </div>
       ${renderHistoryLines(t)}
+      ${t.status === "cancelled" ? `<div class="cancel-alert">This trip was cancelled by dispatch.</div>` : ""}
     </div>
   `);
 
   const body = card; // append actions directly into the card
 
-  if (t.status === "assigned") {
+  if (t.status === "cancelled") {
+    const btn = el(`<button>OK, Remove From My List</button>`);
+    btn.addEventListener("click", () => doAction("driver_acknowledge_cancel", t.trip_id, btn, "Removing…"));
+    body.appendChild(btn);
+  } else if (t.status === "assigned") {
     const btn = el(`<button>Confirm This Trip</button>`);
     btn.addEventListener("click", () => doAction("confirm_trip", t.trip_id, btn, "Confirming…"));
     body.appendChild(btn);
