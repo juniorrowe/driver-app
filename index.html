@@ -450,6 +450,19 @@ function renderTripCard(t) {
     body.appendChild(renderBillRow(t));
   }
 
+  if (t.status === "delivered") {
+    const clearBtn = el(`<button class="secondary">Clear This Trip</button>`);
+    clearBtn.addEventListener("click", () => {
+      if (!t.bill_path) {
+        alert("Send the delivery bill (POD) for this trip before you clear it from your list.");
+        return;
+      }
+      if (!confirm("Clear this trip from your list? This can't be undone.")) return;
+      doAction("driver_clear_trip", t.trip_id, clearBtn, "Clearing…");
+    });
+    body.appendChild(clearBtn);
+  }
+
   const err = el(`<div class="error"></div>`);
   body.appendChild(err);
   card._errBox = err;
