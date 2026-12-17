@@ -131,6 +131,28 @@
   }
   .refresh-row { text-align: center; margin: 6px 0 18px; }
   .refresh-row button { width: auto; padding: 9px 18px; font-size: 0.9rem; }
+  .messages-card { padding-bottom: 14px; }
+  .messages-header { display: flex; justify-content: space-between; align-items: center; }
+  .messages-title { font-weight: 700; font-size: 1.05rem; }
+  .msg-thread { margin-top: 12px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .msg-empty { color: var(--muted); font-size: 0.9rem; padding: 6px 0; }
+  .msg-line { max-width: 85%; padding: 10px 12px; border-radius: 12px; font-size: 0.95rem; line-height: 1.4; }
+  .msg-line.from-office { background: var(--card2); align-self: flex-start; border-bottom-left-radius: 2px; }
+  .msg-line.from-me { background: var(--accent); align-self: flex-end; border-bottom-right-radius: 2px; }
+  .msg-time { font-size: 0.72rem; color: var(--muted); margin-top: 4px; }
+  .msg-line.from-me .msg-time { color: rgba(255,255,255,0.75); }
+  textarea {
+    width: 100%;
+    padding: 12px;
+    font-size: 1rem;
+    border-radius: 10px;
+    border: 1px solid #30415c;
+    background: var(--card2);
+    color: var(--text);
+    font-family: inherit;
+    resize: vertical;
+    min-height: 60px;
+  }
 </style>
 </head>
 <body>
@@ -142,6 +164,7 @@ const SUPABASE_KEY = "sb_publishable_Gtu1mIuXOoiNPDV6597vBA_nHpRL5Xz";
 
 let session = null; // { name, pin }
 let trips = [];
+let messages = [];
 let busy = false;
 
 const SESSION_KEY = "driver_session";
@@ -213,6 +236,37 @@ function friendlyError(msg) {
     return "We couldn't find that name and PIN together. Check the spelling of your name and try again.";
   }
   return msg;
+}
+
+async function fetchMessages() {
+  // Never lets a messages problem block trips from showing - this is a
+  // nice-to-have alongside the trip list, not the main thing drivers need.
+  try {
+    messages = await callRpc("get_driver_messages", { p_driver_name: session.name, p_pin: session.pin });
+  } catch (e) {
+    // Leave whatever we had before; the messages card will just show that.
+  }
+}
+
+async function doSendMessage() {
+  if (busy) return;
+  const input = document.getElementById("msg-input");
+  const body = input.value.trim();
+  if (!body) return;
+  busy = true;
+  const btn = document.getElementById("btn-send-message");
+  btn.disabled = true;
+  btn.textContent = "Sending…";
+  try {
+    await callRpc("driver_send_message", { p_driver_name: session.name, p_pin: session.pin, p_body: body });
+    await fetchMessages();
+    render();
+  } catch (e) {
+    alert(friendlyError(e.message));
+    btn.disabled = false;
+    btn.textContent = "Send";
+  }
+  busy = false;
 }
 
 function statusLabel(s) {
@@ -303,6 +357,7 @@ async function doLogin() {
     session = { name, pin };
     saveSession(session);
     trips = data || [];
+    await fetchMessages();
     render();
   } catch (e) {
     errBox.textContent = friendlyError(e.message);
@@ -316,6 +371,7 @@ async function doLogin() {
 function logout() {
   session = null;
   trips = [];
+  messages = [];
   clearSession();
   render();
 }
@@ -325,10 +381,39 @@ async function refreshTrips() {
   app.appendChild(el(`<div class="spin" id="spin-note">Refreshing…</div>`));
   try {
     trips = await callRpc("get_my_trips", { p_driver_name: session.name, p_pin: session.pin });
+    await fetchMessages();
   } catch (e) {
     alert(friendlyError(e.message));
   }
   render();
+}
+
+function renderMessageLine(m) {
+  return `
+    <div class="msg-line ${m.from_driver ? "from-me" : "from-office"}">
+      <div>${escapeHtml(m.body)}</div>
+      <div class="msg-time">${m.from_driver ? "You" : "Office"} · ${fmtTimestamp(m.created_at)}</div>
+    </div>
+  `;
+}
+
+function renderMessagesCard() {
+  const card = el(`
+    <div class="card messages-card">
+      <div class="messages-header">
+        <div class="messages-title">Messages</div>
+      </div>
+      <div class="msg-thread" id="msg-thread">
+        ${messages.length ? messages.map(renderMessageLine).join("") : `<div class="msg-empty">No messages yet.</div>`}
+      </div>
+      <textarea id="msg-input" placeholder="Message the office…"></textarea>
+      <button id="btn-send-message">Send</button>
+    </div>
+  `);
+  card.querySelector("#btn-send-message").addEventListener("click", doSendMessage);
+  const thread = card.querySelector("#msg-thread");
+  thread.scrollTop = thread.scrollHeight;
+  return card;
 }
 
 function renderTrips() {
@@ -341,6 +426,8 @@ function renderTrips() {
   `);
   top.querySelector("#btn-logout").addEventListener("click", logout);
   wrap.appendChild(top);
+
+  wrap.appendChild(renderMessagesCard());
 
   const refreshRow = el(`
     <div class="refresh-row"><button class="secondary small" id="btn-refresh">Check for new trip</button></div>
@@ -543,6 +630,7 @@ async function init() {
     render();
     return;
   }
+  await fetchMessages();
   render();
 }
 
