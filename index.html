@@ -131,6 +131,28 @@
     line-height: 1.4;
   }
   .handoff-note.action { background: #2a2410; color: #ffe28a; font-weight: 600; }
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 1000;
+  }
+  .modal-box {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 20px;
+    max-width: 340px;
+    width: 100%;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+  .modal-message { font-size: 1rem; line-height: 1.4; margin-bottom: 18px; }
+  .modal-actions { display: flex; gap: 10px; }
+  .modal-actions button { margin-top: 0; flex: 1; }
+  button.danger { background: var(--red); }
   .history { margin-top: 8px; font-size: 0.85rem; color: var(--muted); line-height: 1.6; }
   .bill-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
   .bill-row .label { font-size: 0.9rem; color: var(--muted); margin-bottom: 8px; }
@@ -210,6 +232,52 @@ function el(html) {
   return t.content.firstChild;
 }
 
+function showAlert(message) {
+  return new Promise((resolve) => {
+    const overlay = el(`
+      <div class="modal-overlay">
+        <div class="modal-box">
+          <div class="modal-message"></div>
+          <div class="modal-actions"><button class="modal-ok">OK</button></div>
+        </div>
+      </div>
+    `);
+    overlay.querySelector(".modal-message").textContent = message;
+    overlay.querySelector(".modal-ok").addEventListener("click", () => {
+      overlay.remove();
+      resolve();
+    });
+    document.body.appendChild(overlay);
+  });
+}
+
+function showConfirm(message, { danger = false } = {}) {
+  return new Promise((resolve) => {
+    const overlay = el(`
+      <div class="modal-overlay">
+        <div class="modal-box">
+          <div class="modal-message"></div>
+          <div class="modal-actions">
+            <button class="secondary modal-cancel">Cancel</button>
+            <button class="modal-ok">OK</button>
+          </div>
+        </div>
+      </div>
+    `);
+    overlay.querySelector(".modal-message").textContent = message;
+    if (danger) overlay.querySelector(".modal-ok").classList.add("danger");
+    overlay.querySelector(".modal-cancel").addEventListener("click", () => {
+      overlay.remove();
+      resolve(false);
+    });
+    overlay.querySelector(".modal-ok").addEventListener("click", () => {
+      overlay.remove();
+      resolve(true);
+    });
+    document.body.appendChild(overlay);
+  });
+}
+
 async function callRpc(fn, params) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: "POST",
@@ -280,7 +348,7 @@ async function doSendMessage() {
     await fetchMessages();
     render();
   } catch (e) {
-    alert(friendlyError(e.message));
+    await showAlert(friendlyError(e.message));
     btn.disabled = false;
     btn.textContent = "Send";
   }
@@ -419,7 +487,7 @@ async function refreshTrips() {
     trips = await callRpc("get_my_trips", { p_driver_name: session.name, p_pin: session.pin });
     await fetchMessages();
   } catch (e) {
-    alert(friendlyError(e.message));
+    await showAlert(friendlyError(e.message));
   }
   render();
 }
@@ -587,12 +655,13 @@ function renderTripCard(t) {
 
   if (isActing && !isPendingHandoff && t.status === "delivered") {
     const clearBtn = el(`<button class="secondary">Clear This Trip</button>`);
-    clearBtn.addEventListener("click", () => {
+    clearBtn.addEventListener("click", async () => {
       if (!t.bill_path) {
-        alert("Send the delivery bill (POD) for this trip before you clear it from your list.");
+        await showAlert("Send the delivery bill (POD) for this trip before you clear it from your list.");
         return;
       }
-      if (!confirm("Clear this trip from your list? This can't be undone.")) return;
+      const ok = await showConfirm("Clear this trip from your list? This can't be undone.", { danger: true });
+      if (!ok) return;
       doAction("driver_clear_trip", t.trip_id, clearBtn, "Clearing…");
     });
     body.appendChild(clearBtn);
