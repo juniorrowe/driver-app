@@ -153,6 +153,15 @@
   .modal-actions { display: flex; gap: 10px; }
   .modal-actions button { margin-top: 0; flex: 1; }
   button.danger { background: var(--red); }
+  .nav-box {
+    margin-top: 14px;
+    padding: 14px;
+    border-radius: 12px;
+    background: var(--card2);
+    border: 1px solid var(--accent);
+  }
+  .nav-box-label { font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+  .nav-box-address { font-size: 1.05rem; font-weight: 600; line-height: 1.35; }
   .history { margin-top: 8px; font-size: 0.85rem; color: var(--muted); line-height: 1.6; }
   .bill-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
   .bill-row .label { font-size: 0.9rem; color: var(--muted); margin-bottom: 8px; }
@@ -583,6 +592,21 @@ function mapsLinkHtml(displayText, queryText) {
   return `<a href="${url}" target="_blank" rel="noopener">${escapeHtml(displayText)}</a>`;
 }
 
+const PRE_PICKUP_STATUSES = ["assigned", "confirmed", "arrived_pickup"];
+const POST_PICKUP_STATUSES = ["picked_up", "arrived_delivery"];
+
+function renderNavBox(label, addr) {
+  const full = addr.street ? addrFull(addr) : "";
+  const text = full || addrSummary(addr);
+  if (!text) return "";
+  return `
+    <div class="nav-box">
+      <div class="nav-box-label">${escapeHtml(label)}</div>
+      <div class="nav-box-address">${escapeHtml(text)}</div>
+    </div>
+  `;
+}
+
 function renderTripCard(t) {
   const originAddr = parseAddress(t.origin);
   const destAddr = parseAddress(t.destination);
@@ -595,6 +619,15 @@ function renderTripCard(t) {
   const isActing = t.acting !== false;
   const badgeClass = isPendingHandoff ? "handoff-pending" : t.status;
   const badgeText = isPendingHandoff ? "Handoff request" : statusLabel(t.status).split(" — ")[0];
+
+  let navBoxHtml = "";
+  if (isActing) {
+    if (PRE_PICKUP_STATUSES.includes(t.status)) {
+      navBoxHtml = renderNavBox("Pickup address", originAddr);
+    } else if (POST_PICKUP_STATUSES.includes(t.status)) {
+      navBoxHtml = renderNavBox("Delivery address", destAddr);
+    }
+  }
 
   const card = el(`
     <div class="card">
@@ -612,6 +645,7 @@ function renderTripCard(t) {
       ${renderHistoryLines(t)}
       ${t.status === "cancelled" ? `<div class="cancel-alert">This trip was cancelled by dispatch.</div>` : ""}
       ${renderHandoffNote(t)}
+      ${navBoxHtml}
     </div>
   `);
 
