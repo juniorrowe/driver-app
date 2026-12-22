@@ -180,6 +180,10 @@
   }
   .refresh-row { text-align: center; margin: 6px 0 18px; }
   .refresh-row button { width: auto; padding: 9px 18px; font-size: 0.9rem; }
+  .push-banner { font-size: 0.92rem; line-height: 1.4; }
+  .push-banner-text { margin-bottom: 12px; }
+  .push-banner-actions { display: flex; gap: 10px; }
+  .push-banner-actions button { margin-top: 0; }
   .messages-card { padding-bottom: 14px; }
   .messages-header { display: flex; justify-content: space-between; align-items: center; }
   .messages-title { font-weight: 700; font-size: 1.05rem; }
@@ -210,6 +214,10 @@
 <script>
 const SUPABASE_URL = "https://ttmgkpqhgcjivhgwcufq.supabase.co";
 const SUPABASE_KEY = "sb_publishable_Gtu1mIuXOoiNPDV6597vBA_nHpRL5Xz";
+// Public half of the key pair used to sign push notifications. Safe to ship
+// in the page - only the private half (kept server-side) can actually send.
+const VAPID_PUBLIC_KEY = "BIxVItIhjO3B7Rm8PA6cqVewSJM1Rf35LrS1ki6MijSUkqCsp5MMM3nfo7QIX9P4h1rbev1K0xb8D0HRnMvPFY0";
+const PUSH_DISMISSED_KEY = "push_banner_dismissed";
 
 let session = null; // { name, pin }
 let trips = [];
@@ -343,6 +351,96 @@ async function fetchMessages() {
   }
 }
 
+function pushSupported() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+
+function urlBase64ToUint8Array(base64) {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const base64Safe = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64Safe);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+// Subscribes this device to push and registers it with the server. Safe to
+// call anytime notifications are already allowed - e.g. quietly on every
+// login, to keep the subscription current. Never throws; failures are
+// swallowed since this is a nice-to-have alongside the trip list.
+async function subscribeToPush() {
+  if (!pushSupported() || Notification.permission !== "granted") return false;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    let sub = await registration.pushManager.getSubscription();
+    if (!sub) {
+      sub = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+    }
+    const json = sub.toJSON();
+    await callRpc("driver_register_push_subscription", {
+      p_driver_name: session.name,
+      p_pin: session.pin,
+      p_endpoint: json.endpoint,
+      p_p256dh: json.keys.p256dh,
+      p_auth: json.keys.auth,
+    });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Called from the "Turn on notifications" button - this is the one path
+// that's allowed to actually prompt for permission, since browsers require
+// that prompt to come from a direct tap.
+async function enablePush() {
+  if (!pushSupported()) {
+    await showAlert("Notifications aren't supported on this device/browser.");
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") {
+    return; // user said no, or dismissed - leave it be, don't nag
+  }
+  const ok = await subscribeToPush();
+  render();
+  if (ok) {
+    await showAlert("Notifications are on. You'll be alerted here when the office messages you.");
+  } else {
+    await showAlert("Something went wrong turning on notifications. Please try again later.");
+  }
+}
+
+function dismissPushBanner() {
+  try { localStorage.setItem(PUSH_DISMISSED_KEY, "1"); } catch (e) {}
+  render();
+}
+
+function shouldShowPushBanner() {
+  if (!pushSupported()) return false;
+  if (Notification.permission !== "default") return false;
+  try {
+    if (localStorage.getItem(PUSH_DISMISSED_KEY)) return false;
+  } catch (e) {}
+  return true;
+}
+
+function renderPushBanner() {
+  if (!shouldShowPushBanner()) return "";
+  return `
+    <div class="card push-banner" id="push-banner">
+      <div class="push-banner-text">Get notified right here when the office messages you - even if the app is closed.</div>
+      <div class="push-banner-actions">
+        <button class="small" id="btn-enable-push">Turn on notifications</button>
+        <button class="secondary small" id="btn-dismiss-push">Not now</button>
+      </div>
+    </div>
+  `;
+}
+
 async function doSendMessage() {
   if (busy) return;
   const input = document.getElementById("msg-input");
@@ -472,6 +570,7 @@ async function doLogin() {
     trips = data || [];
     await fetchMessages();
     render();
+    subscribeToPush(); // quietly refresh the subscription if already allowed
   } catch (e) {
     errBox.textContent = friendlyError(e.message);
     errBox.classList.add("show");
@@ -539,6 +638,14 @@ function renderTrips() {
   `);
   top.querySelector("#btn-logout").addEventListener("click", logout);
   wrap.appendChild(top);
+
+  const bannerHtml = renderPushBanner();
+  if (bannerHtml) {
+    const banner = el(bannerHtml);
+    banner.querySelector("#btn-enable-push").addEventListener("click", enablePush);
+    banner.querySelector("#btn-dismiss-push").addEventListener("click", dismissPushBanner);
+    wrap.appendChild(banner);
+  }
 
   wrap.appendChild(renderMessagesCard());
 
@@ -783,11 +890,20 @@ async function init() {
   }
   await fetchMessages();
   render();
+  subscribeToPush(); // quietly refresh the subscription if already allowed
 }
 
 init();
 
 if ("serviceWorker" in navigator) {
+  // The service worker tells us when a push notification arrives while the
+  // app happens to be open, so the thread updates without waiting for a
+  // manual refresh.
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data && event.data.type === "new-message" && session) {
+      fetchMessages().then(render);
+    }
+  });
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   });

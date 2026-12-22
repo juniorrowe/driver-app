@@ -41,3 +41,46 @@ self.addEventListener("fetch", (event) => {
       .catch(() => caches.match(req))
   );
 });
+
+// A message from the office arrived. Show it as a notification (this works
+// even if the app is closed or the phone is asleep) and also tell any copy
+// of the app that happens to be open right now to refresh its thread.
+self.addEventListener("push", (event) => {
+  let title = "Message from dispatch";
+  let body = "You have a new message.";
+  try {
+    const data = event.data ? event.data.json() : null;
+    if (data) {
+      title = data.title || title;
+      body = data.body || body;
+    }
+  } catch (e) {}
+
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, {
+        body,
+        icon: "icon-192.png",
+        badge: "icon-192.png",
+        tag: "driver-message",
+        renotify: true,
+      }),
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+        list.forEach((client) => client.postMessage({ type: "new-message" }));
+      }),
+    ])
+  );
+});
+
+// Tapping the notification brings an open tab to the front, or opens one.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ("focus" in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow("./");
+    })
+  );
+});
