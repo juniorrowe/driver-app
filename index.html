@@ -96,6 +96,7 @@
   .badge.arrived_delivery { background: #4a0f3a; color: #ff8ad4; }
   .badge.delivered { background: #163f24; color: #8ff0ac; }
   .badge.cancelled { background: #3a1f23; color: #ffb4b4; }
+  .badge.handoff-pending { background: #4a3d0f; color: #ffe28a; }
   .route { margin-top: 10px; font-size: 1rem; }
   .route .arrow { color: var(--muted); margin: 0 6px; }
   .route a { color: var(--accent); text-decoration: none; }
@@ -113,6 +114,16 @@
     font-weight: 600;
   }
   .meta { margin-top: 8px; font-size: 0.9rem; color: var(--muted); }
+  .handoff-note {
+    background: #1f2e3a;
+    color: #bcd6ea;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-top: 12px;
+    font-size: 0.9rem;
+    line-height: 1.4;
+  }
+  .handoff-note.action { background: #2a2410; color: #ffe28a; font-weight: 600; }
   .history { margin-top: 8px; font-size: 0.85rem; color: var(--muted); line-height: 1.6; }
   .bill-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
   .bill-row .label { font-size: 0.9rem; color: var(--muted); margin-bottom: 8px; }
@@ -306,6 +317,24 @@ function renderHistoryLines(t) {
   return `<div class="history">${lines.map(escapeHtml).join("<br>")}</div>`;
 }
 
+function renderHandoffNote(t) {
+  const otherName = escapeHtml(t.other_driver_name || "another driver");
+  const milesPhrase = t.relay_miles ? ` (${escapeHtml(String(t.relay_miles))} mi)` : "";
+  if (t.role === "relay" && !t.relay_confirmed) {
+    return `<div class="handoff-note action">${otherName} wants to hand the rest of this trip off to you${milesPhrase}. Confirm below to take it over.</div>`;
+  }
+  if (t.role === "relay" && t.relay_confirmed) {
+    return `<div class="handoff-note">You took this trip over from ${otherName}${milesPhrase}.</div>`;
+  }
+  if (t.role === "primary" && t.relay_driver_name && !t.relay_confirmed) {
+    return `<div class="handoff-note">Handoff to ${otherName}${milesPhrase} is waiting on their confirmation — it's still yours until then.</div>`;
+  }
+  if (t.role === "primary" && t.relay_driver_name && t.relay_confirmed) {
+    return `<div class="handoff-note">Handed off to ${otherName}${milesPhrase} — they're driving it from here.</div>`;
+  }
+  return "";
+}
+
 function render() {
   const app = document.getElementById("app");
   app.innerHTML = "";
@@ -487,11 +516,16 @@ function renderTripCard(t) {
   const originFull = originAddr.street ? addrFull(originAddr) : "";
   const destFull = destAddr.street ? addrFull(destAddr) : "";
 
+  const isPendingHandoff = t.role === "relay" && !t.relay_confirmed;
+  const isActing = t.acting !== false;
+  const badgeClass = isPendingHandoff ? "handoff-pending" : t.status;
+  const badgeText = isPendingHandoff ? "Handoff request" : statusLabel(t.status).split(" — ")[0];
+
   const card = el(`
     <div class="card">
       <div class="trip-head">
         <div class="customer">${escapeHtml(t.customer || "Trip #" + t.trip_id)}</div>
-        <div class="badge ${t.status}">${statusLabel(t.status).split(" — ")[0]}</div>
+        <div class="badge ${badgeClass}">${badgeText}</div>
       </div>
       <div class="route">${mapsLinkHtml(originSummary, originFull)}<span class="arrow">→</span>${mapsLinkHtml(destSummary, destFull)}</div>
       ${(originFull || destFull) ? `<div class="route-full">${originFull ? mapsLinkHtml(originFull) : ""}<span class="arrow">→</span>${destFull ? mapsLinkHtml(destFull) : ""}</div>` : ""}
@@ -502,12 +536,19 @@ function renderTripCard(t) {
       </div>
       ${renderHistoryLines(t)}
       ${t.status === "cancelled" ? `<div class="cancel-alert">This trip was cancelled by dispatch.</div>` : ""}
+      ${renderHandoffNote(t)}
     </div>
   `);
 
   const body = card; // append actions directly into the card
 
-  if (t.status === "cancelled") {
+  if (isPendingHandoff) {
+    const btn = el(`<button>Confirm This Handoff</button>`);
+    btn.addEventListener("click", () => doAction("driver_confirm_handoff", t.trip_id, btn, "Confirming…"));
+    body.appendChild(btn);
+  } else if (!isActing) {
+    // Handed off and confirmed - nothing left for this driver to do here.
+  } else if (t.status === "cancelled") {
     const btn = el(`<button>OK, Remove From My List</button>`);
     btn.addEventListener("click", () => doAction("driver_acknowledge_cancel", t.trip_id, btn, "Removing…"));
     body.appendChild(btn);
@@ -533,11 +574,11 @@ function renderTripCard(t) {
     body.appendChild(btn);
   }
 
-  if (t.status === "picked_up" || t.status === "arrived_delivery" || t.status === "delivered") {
+  if (isActing && !isPendingHandoff && (t.status === "picked_up" || t.status === "arrived_delivery" || t.status === "delivered")) {
     body.appendChild(renderBillRow(t));
   }
 
-  if (t.status === "delivered") {
+  if (isActing && !isPendingHandoff && t.status === "delivered") {
     const clearBtn = el(`<button class="secondary">Clear This Trip</button>`);
     clearBtn.addEventListener("click", () => {
       if (!t.bill_path) {
