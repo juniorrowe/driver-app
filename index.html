@@ -218,11 +218,28 @@ const SUPABASE_KEY = "sb_publishable_Gtu1mIuXOoiNPDV6597vBA_nHpRL5Xz";
 // in the page - only the private half (kept server-side) can actually send.
 const VAPID_PUBLIC_KEY = "BIxVItIhjO3B7Rm8PA6cqVewSJM1Rf35LrS1ki6MijSUkqCsp5MMM3nfo7QIX9P4h1rbev1K0xb8D0HRnMvPFY0";
 const PUSH_DISMISSED_KEY = "push_banner_dismissed";
+const INSTALL_DISMISSED_KEY = "install_banner_dismissed";
 
 let session = null; // { name, pin }
 let trips = [];
 let messages = [];
 let busy = false;
+// The browser's own install flow, captured so we can offer it from our own
+// styled banner instead of whatever automatic prompt Chrome shows. Only
+// Chromium-based browsers fire this event - Safari/iOS has no equivalent,
+// so there's nothing to capture there and the banner just never appears.
+let deferredInstallPrompt = null;
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  render();
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  render();
+});
 
 const SESSION_KEY = "driver_session";
 
@@ -441,6 +458,58 @@ function renderPushBanner() {
   `;
 }
 
+function isStandalone() {
+  try {
+    return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Tapping "Install" here is the one path allowed to actually trigger the
+// browser's install flow, same rule as enablePush() above - it has to come
+// from a direct tap, and this is the only place we're holding a captured
+// prompt event to fire.
+async function installApp() {
+  if (!deferredInstallPrompt) return;
+  const promptEvent = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  render();
+  try {
+    await promptEvent.prompt();
+    await promptEvent.userChoice;
+  } catch (e) {
+    // the prompt can only be used once either way - nothing to recover
+  }
+}
+
+function dismissInstallBanner() {
+  try { localStorage.setItem(INSTALL_DISMISSED_KEY, "1"); } catch (e) {}
+  render();
+}
+
+function shouldShowInstallBanner() {
+  if (!deferredInstallPrompt) return false;
+  if (isStandalone()) return false;
+  try {
+    if (localStorage.getItem(INSTALL_DISMISSED_KEY)) return false;
+  } catch (e) {}
+  return true;
+}
+
+function renderInstallBanner() {
+  if (!shouldShowInstallBanner()) return "";
+  return `
+    <div class="card push-banner" id="install-banner">
+      <div class="push-banner-text">Add this to your home screen for one-tap access, like any other app.</div>
+      <div class="push-banner-actions">
+        <button class="small" id="btn-install-app">Install</button>
+        <button class="secondary small" id="btn-dismiss-install">Not now</button>
+      </div>
+    </div>
+  `;
+}
+
 async function doSendMessage() {
   if (busy) return;
   const input = document.getElementById("msg-input");
@@ -645,6 +714,14 @@ function renderTrips() {
   `);
   top.querySelector("#btn-logout").addEventListener("click", logout);
   wrap.appendChild(top);
+
+  const installBannerHtml = renderInstallBanner();
+  if (installBannerHtml) {
+    const installBanner = el(installBannerHtml);
+    installBanner.querySelector("#btn-install-app").addEventListener("click", installApp);
+    installBanner.querySelector("#btn-dismiss-install").addEventListener("click", dismissInstallBanner);
+    wrap.appendChild(installBanner);
+  }
 
   const bannerHtml = renderPushBanner();
   if (bannerHtml) {
