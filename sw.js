@@ -1,10 +1,11 @@
-const CACHE_NAME = "driver-trips-v1";
+const CACHE_NAME = "driver-trips-v2";
 const SHELL_FILES = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
+  "./badge-192.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -61,7 +62,7 @@ self.addEventListener("push", (event) => {
       self.registration.showNotification(title, {
         body,
         icon: "icon-192.png",
-        badge: "icon-192.png",
+        badge: "badge-192.png",
         tag: "driver-message",
         renotify: true,
       }),
