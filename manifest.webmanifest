@@ -1,6 +1,6 @@
 {
-  "name": "Driver Trips",
-  "short_name": "Driver Trips",
+  "name": "Shelter Valley",
+  "short_name": "Shelter Valley",
   "description": "View and update your assigned trips.",
   "start_url": "./index.html",
   "scope": "./",
