@@ -624,7 +624,14 @@ function renderMessagesCard() {
   `);
   card.querySelector("#btn-send-message").addEventListener("click", doSendMessage);
   const thread = card.querySelector("#msg-thread");
-  thread.scrollTop = thread.scrollHeight;
+  // card isn't attached to the document yet here (it's still a detached
+  // template fragment), so thread.scrollHeight would read as 0 and this
+  // would silently no-op, leaving the thread showing the oldest message.
+  // Deferring to the next frame runs this after the caller has inserted
+  // the card into the live page, once scrollHeight reflects real layout.
+  requestAnimationFrame(() => {
+    thread.scrollTop = thread.scrollHeight;
+  });
   return card;
 }
 
@@ -673,14 +680,14 @@ function escapeHtml(s) {
 }
 
 function parseAddress(raw) {
-  if (!raw) return { street: "", city: "", state: "" };
+  if (!raw) return { street: "", city: "", state: "", zip: "" };
   try {
     const d = JSON.parse(raw);
     if (d && typeof d === "object" && !Array.isArray(d)) {
-      return { street: d.street || "", city: d.city || "", state: d.state || "" };
+      return { street: d.street || "", city: d.city || "", state: d.state || "", zip: d.zip || "" };
     }
   } catch (e) {}
-  return { street: "", city: String(raw), state: "" };
+  return { street: "", city: String(raw), state: "", zip: "" };
 }
 
 function addrSummary(a) {
@@ -689,7 +696,9 @@ function addrSummary(a) {
 }
 
 function addrFull(a) {
-  return [a.street, a.city, a.state].filter(Boolean).join(", ");
+  const cityStateZip = [a.city, a.state].filter(Boolean).join(", ");
+  const line2 = [cityStateZip, a.zip].filter(Boolean).join("  ");
+  return [a.street, line2].filter(Boolean).join(", ");
 }
 
 function mapsLinkHtml(displayText, queryText) {
