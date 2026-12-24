@@ -34,6 +34,8 @@
   }
   .wrap { max-width: 480px; margin: 0 auto; padding: 20px 16px 60px; }
   h1 { font-size: 1.4rem; margin: 4px 0 20px; text-align: center; }
+  .login-logo { display: block; text-align: center; margin: 4px 0 24px; }
+  .login-logo img { max-width: 280px; width: 80%; height: auto; }
   .card {
     background: var(--card);
     border-radius: 14px;
@@ -599,7 +601,7 @@ function render() {
 function renderLogin() {
   const wrap = el(`
     <div>
-      <h1>Shelter Valley</h1>
+      <div class="login-logo"><img src="logo-full.png" alt="Shelter Valley"></div>
       <div class="card">
         <label for="f-name">Your name</label>
         <input type="text" id="f-name" autocomplete="name" placeholder="Exactly as on your trips">
