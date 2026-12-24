@@ -87,8 +87,8 @@
   }
   .topbar .who { font-size: 0.95rem; color: var(--muted); }
   .topbar button { width: auto; margin: 0; padding: 8px 14px; font-size: 0.9rem; background: var(--card2); }
-  .trip-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-  .trip-head .customer { font-size: 1.1rem; font-weight: 700; }
+  .trip-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 10px; }
+  .trip-head .customer { font-size: 1.1rem; font-weight: 700; min-width: 0; overflow-wrap: break-word; }
   .badge {
     font-size: 0.75rem;
     font-weight: 700;
@@ -97,6 +97,7 @@
     white-space: nowrap;
     text-transform: uppercase;
     letter-spacing: 0.02em;
+    flex-shrink: 0;
   }
   .badge.assigned { background: #30415c; color: #cfe0ff; }
   .badge.confirmed { background: #5a3d0f; color: #ffd48a; }
