@@ -44,7 +44,7 @@
     box-shadow: 0 2px 8px rgba(0,0,0,0.25);
   }
   label { display: block; font-size: 0.9rem; color: var(--muted); margin: 14px 0 6px; }
-  input[type=text], input[type=password], input[type=tel] {
+  input[type=text], input[type=password], input[type=tel], input[type=datetime-local], input[type=number] {
     width: 100%;
     padding: 14px;
     font-size: 1.1rem;
@@ -89,6 +89,8 @@
   .topbar button { width: auto; margin: 0; padding: 8px 14px; font-size: 0.9rem; background: var(--card2); }
   .trip-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 10px; }
   .trip-head .customer { font-size: 1.1rem; font-weight: 700; min-width: 0; overflow-wrap: break-word; }
+  .trip-head.clickable { cursor: pointer; }
+  .load-props-hint { font-size: 0.85rem; color: var(--accent); margin-top: 6px; }
   .badge {
     font-size: 0.75rem;
     font-weight: 700;
@@ -153,9 +155,14 @@
     box-shadow: 0 8px 24px rgba(0,0,0,0.4);
   }
   .modal-message { font-size: 1rem; line-height: 1.4; margin-bottom: 18px; }
+  .modal-title { font-size: 1.05rem; font-weight: 700; margin-bottom: 14px; }
+  .modal-box.wide { max-width: 400px; }
   .modal-actions { display: flex; gap: 10px; }
   .modal-actions button { margin-top: 0; flex: 1; }
   button.danger { background: var(--red); }
+  .temp-log-list { margin: 4px 0 18px; max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .temp-log-row { background: var(--card2); border-radius: 10px; padding: 10px 12px; font-size: 0.95rem; }
+  .temp-log-empty { color: var(--muted); font-size: 0.9rem; padding: 6px 0 12px; }
   .nav-box {
     margin-top: 14px;
     padding: 14px;
@@ -232,6 +239,24 @@ let busy = false;
 // Chromium-based browsers fire this event - Safari/iOS has no equivalent,
 // so there's nothing to capture there and the banner just never appears.
 let deferredInstallPrompt = null;
+
+// Set when the page is opened by tapping a reefer-temp reminder notification
+// (either `./?temp_trip=ID` from a cold start, or a postMessage from the
+// service worker if the app was already open - see the bottom of this file).
+// Cleared from the URL immediately so a reload doesn't reopen it.
+const _urlParams = new URLSearchParams(window.location.search);
+let pendingTempTripId = _urlParams.get("temp_trip");
+if (pendingTempTripId) {
+  window.history.replaceState({}, "", window.location.pathname);
+}
+
+function openPendingTempTripIfAny() {
+  if (!pendingTempTripId || !session) return;
+  const id = pendingTempTripId;
+  pendingTempTripId = null;
+  const trip = findTripById(id);
+  if (trip) openLoadProperties(trip, { startInEntryForm: true });
+}
 
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
@@ -642,6 +667,7 @@ async function doLogin() {
     trips = data || [];
     await fetchMessages();
     render();
+    openPendingTempTripIfAny();
     subscribeToPush(); // quietly refresh the subscription if already allowed
   } catch (e) {
     errBox.textContent = friendlyError(e.message);
@@ -847,6 +873,16 @@ function renderTripCard(t) {
 
   const body = card; // append actions directly into the card
 
+  if (isActing && !isPendingRelay && isReeferTrip(t)) {
+    const head = card.querySelector(".trip-head");
+    head.classList.add("clickable");
+    head.addEventListener("click", () => openLoadProperties(t));
+    card.insertBefore(
+      el(`<div class="load-props-hint">Tap for Load Properties — reefer temp log ›</div>`),
+      card.querySelector(".route")
+    );
+  }
+
   if (isPendingRelay) {
     const btn = el(`<button>Confirm This Relay/Switch</button>`);
     btn.addEventListener("click", () => doAction("driver_confirm_relay", t.trip_id, btn, "Confirming…"));
@@ -937,6 +973,155 @@ function renderBillRow(t) {
   return row;
 }
 
+function isReeferTrip(t) {
+  return !!(t.trailer && /reefer/i.test(t.trailer));
+}
+
+function findTripById(tripId) {
+  return trips.find((t) => String(t.trip_id) === String(tripId));
+}
+
+function fmtDateTimeLocalInputValue(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtTempLogEntry(row) {
+  const when = new Date(row.recorded_at).toLocaleString(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  const tempNum = Number(row.temperature_f);
+  const tempText = Number.isFinite(tempNum) ? tempNum.toFixed(1) : row.temperature_f;
+  return `${when} — ${tempText}°F`;
+}
+
+// Reefer trips only. Shows the logged temperature readings for this trip and
+// lets the driver add a new one. Opened by tapping a reefer trip's header, or
+// automatically (straight into the entry form) when a 4-hour reminder
+// notification is tapped - see the "open-temp-log" postMessage/URL handling
+// near the bottom of this file.
+function openLoadProperties(t, { startInEntryForm = false } = {}) {
+  const overlay = el(`
+    <div class="modal-overlay">
+      <div class="modal-box wide">
+        <div class="modal-title" id="lp-title"></div>
+        <div id="lp-body"></div>
+        <div class="modal-actions" id="lp-actions"></div>
+      </div>
+    </div>
+  `);
+  document.body.appendChild(overlay);
+
+  overlay.querySelector("#lp-title").textContent =
+    "Load Properties — " + (t.customer || "Trip #" + t.trip_id);
+  const body = overlay.querySelector("#lp-body");
+  const actions = overlay.querySelector("#lp-actions");
+
+  function close() {
+    overlay.remove();
+  }
+
+  let log = [];
+
+  function renderListView() {
+    body.innerHTML = "";
+    const listWrap = el(`<div class="temp-log-list"></div>`);
+    if (!log.length) {
+      listWrap.appendChild(el(`<div class="temp-log-empty">No temperature readings logged yet.</div>`));
+    } else {
+      [...log].reverse().forEach((row) => {
+        listWrap.appendChild(el(`<div class="temp-log-row">${escapeHtml(fmtTempLogEntry(row))}</div>`));
+      });
+    }
+    body.appendChild(listWrap);
+
+    actions.innerHTML = "";
+    const closeBtn = el(`<button class="secondary">Close</button>`);
+    closeBtn.addEventListener("click", close);
+    const addBtn = el(`<button>+ Log a reading</button>`);
+    addBtn.addEventListener("click", renderFormView);
+    actions.appendChild(closeBtn);
+    actions.appendChild(addBtn);
+  }
+
+  function renderFormView() {
+    body.innerHTML = "";
+    const form = el(`
+      <div>
+        <label>Date &amp; time</label>
+        <input type="datetime-local" id="lp-when">
+        <label>Temperature (°F)</label>
+        <input type="number" step="0.1" id="lp-temp" placeholder="e.g. 34.5">
+        <div class="error" id="lp-error"></div>
+      </div>
+    `);
+    form.querySelector("#lp-when").value = fmtDateTimeLocalInputValue(new Date());
+    body.appendChild(form);
+
+    actions.innerHTML = "";
+    const backBtn = el(`<button class="secondary">Back</button>`);
+    backBtn.addEventListener("click", renderListView);
+    const saveBtn = el(`<button>Save reading</button>`);
+    saveBtn.addEventListener("click", async () => {
+      const errBox = form.querySelector("#lp-error");
+      errBox.classList.remove("show");
+      const whenVal = form.querySelector("#lp-when").value;
+      const tempVal = form.querySelector("#lp-temp").value;
+      const tempNum = parseFloat(tempVal);
+      if (!whenVal) {
+        errBox.textContent = "Pick a date and time.";
+        errBox.classList.add("show");
+        return;
+      }
+      if (!tempVal || !Number.isFinite(tempNum)) {
+        errBox.textContent = "Enter the temperature in °F.";
+        errBox.classList.add("show");
+        return;
+      }
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving…";
+      try {
+        await callRpc("driver_log_temp_reading", {
+          p_driver_name: session.name,
+          p_pin: session.pin,
+          p_trip_id: t.trip_id,
+          p_recorded_at: new Date(whenVal).toISOString(),
+          p_temperature_f: tempNum,
+        });
+        await loadLog();
+        renderListView();
+      } catch (e) {
+        errBox.textContent = friendlyError(e.message);
+        errBox.classList.add("show");
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save reading";
+      }
+    });
+    actions.appendChild(backBtn);
+    actions.appendChild(saveBtn);
+  }
+
+  async function loadLog() {
+    try {
+      log = (await callRpc("driver_get_temp_log", {
+        p_driver_name: session.name, p_pin: session.pin, p_trip_id: t.trip_id,
+      })) || [];
+    } catch (e) {
+      log = [];
+    }
+  }
+
+  (async () => {
+    body.innerHTML = `<div class="spin">Loading…</div>`;
+    await loadLog();
+    if (startInEntryForm) {
+      renderFormView();
+    } else {
+      renderListView();
+    }
+  })();
+}
+
 async function doAction(fn, tripId, btn, busyText) {
   if (busy) return;
   busy = true;
@@ -979,6 +1164,7 @@ async function init() {
   }
   await fetchMessages();
   render();
+  openPendingTempTripIfAny();
   subscribeToPush(); // quietly refresh the subscription if already allowed
 }
 
@@ -987,10 +1173,23 @@ init();
 if ("serviceWorker" in navigator) {
   // The service worker tells us when a push notification arrives while the
   // app happens to be open, so the thread updates without waiting for a
-  // manual refresh.
+  // manual refresh. The same channel also carries reefer-temp reminders,
+  // which should jump straight to that trip's Load Properties entry form.
   navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data && event.data.type === "new-message" && session) {
+    if (!event.data || !session) return;
+    if (event.data.type === "new-message") {
       fetchMessages().then(render);
+    } else if (event.data.type === "open-temp-log") {
+      const tripId = event.data.trip_id;
+      const trip = findTripById(tripId);
+      if (trip) {
+        openLoadProperties(trip, { startInEntryForm: true });
+      } else {
+        refreshTrips().then(() => {
+          const t2 = findTripById(tripId);
+          if (t2) openLoadProperties(t2, { startInEntryForm: true });
+        });
+      }
     }
   });
   window.addEventListener("load", () => {

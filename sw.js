@@ -43,17 +43,22 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// A message from the office arrived. Show it as a notification (this works
-// even if the app is closed or the phone is asleep) and also tell any copy
-// of the app that happens to be open right now to refresh its thread.
+// A message from the office (or a reefer-temp reminder) arrived. Show it as
+// a notification (this works even if the app is closed or the phone is
+// asleep) and also tell any copy of the app that happens to be open right
+// now to refresh its thread.
 self.addEventListener("push", (event) => {
   let title = "Message from dispatch";
   let body = "You have a new message.";
+  let tag = "driver-message";
+  let data = null;
   try {
-    const data = event.data ? event.data.json() : null;
-    if (data) {
-      title = data.title || title;
-      body = data.body || body;
+    const payload = event.data ? event.data.json() : null;
+    if (payload) {
+      title = payload.title || title;
+      body = payload.body || body;
+      tag = payload.tag || tag;
+      data = payload.data || null;
     }
   } catch (e) {}
 
@@ -63,25 +68,44 @@ self.addEventListener("push", (event) => {
         body,
         icon: "icon-192.png",
         badge: "badge-192.png",
-        tag: "driver-message",
+        tag,
         renotify: true,
+        data,
       }),
       self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-        list.forEach((client) => client.postMessage({ type: "new-message" }));
+        const message =
+          data && data.type === "temp_reminder"
+            ? { type: "open-temp-log", trip_id: data.trip_id }
+            : { type: "new-message" };
+        list.forEach((client) => client.postMessage(message));
       }),
     ])
   );
 });
 
-// Tapping the notification brings an open tab to the front, or opens one.
+// Tapping the notification brings an open tab to the front, or opens one -
+// and if this was a reefer-temp reminder, sends it straight to that trip's
+// temp-entry form instead of just the trip list.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const data = event.notification.data;
+  const isTempReminder = data && data.type === "temp_reminder" && data.trip_id;
+
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const client of list) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          if (isTempReminder) {
+            client.postMessage({ type: "open-temp-log", trip_id: data.trip_id });
+          }
+          return client.focus();
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow("./");
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(
+          isTempReminder ? `./?temp_trip=${encodeURIComponent(data.trip_id)}` : "./"
+        );
+      }
     })
   );
 });
