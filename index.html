@@ -171,6 +171,7 @@
     border: 1px solid var(--accent);
   }
   .nav-box-label { font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+  .nav-box-customer { font-size: 1.05rem; font-weight: 700; margin-bottom: 2px; }
   .nav-box-address { font-size: 1.05rem; font-weight: 600; line-height: 1.35; }
   .history { margin-top: 8px; font-size: 0.85rem; color: var(--muted); line-height: 1.6; }
   .bill-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
@@ -805,14 +806,17 @@ function escapeHtml(s) {
 }
 
 function parseAddress(raw) {
-  if (!raw) return { street: "", city: "", state: "", zip: "" };
+  if (!raw) return { customer: "", street: "", city: "", state: "", zip: "" };
   try {
     const d = JSON.parse(raw);
     if (d && typeof d === "object" && !Array.isArray(d)) {
-      return { street: d.street || "", city: d.city || "", state: d.state || "", zip: d.zip || "" };
+      return {
+        customer: d.customer || "", street: d.street || "", city: d.city || "",
+        state: d.state || "", zip: d.zip || "",
+      };
     }
   } catch (e) {}
-  return { street: "", city: String(raw), state: "", zip: "" };
+  return { customer: "", street: "", city: String(raw), state: "", zip: "" };
 }
 
 function addrSummary(a) {
@@ -839,11 +843,12 @@ const POST_PICKUP_STATUSES = ["picked_up", "arrived_delivery"];
 function renderNavBox(label, addr) {
   const full = addr.street ? addrFull(addr) : "";
   const text = full || addrSummary(addr);
-  if (!text) return "";
+  if (!text && !addr.customer) return "";
   return `
     <div class="nav-box">
       <div class="nav-box-label">${escapeHtml(label)}</div>
-      <div class="nav-box-address">${escapeHtml(text)}</div>
+      ${addr.customer ? `<div class="nav-box-customer">${escapeHtml(addr.customer)}</div>` : ""}
+      ${text ? `<div class="nav-box-address">${escapeHtml(text)}</div>` : ""}
     </div>
   `;
 }
