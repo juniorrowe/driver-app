@@ -44,7 +44,7 @@
     box-shadow: 0 2px 8px rgba(0,0,0,0.25);
   }
   label { display: block; font-size: 0.9rem; color: var(--muted); margin: 14px 0 6px; }
-  input[type=text], input[type=password], input[type=tel], input[type=datetime-local], input[type=number] {
+  input[type=text], input[type=password], input[type=tel], input[type=datetime-local], input[type=number], select {
     width: 100%;
     padding: 14px;
     font-size: 1.1rem;
@@ -176,6 +176,10 @@
   .bill-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
   .bill-row .label { font-size: 0.9rem; color: var(--muted); margin-bottom: 8px; }
   .bill-ok { color: #8ff0ac; font-size: 0.95rem; }
+  .drop-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid #2c3b54; }
+  .drop-row .label { font-size: 0.9rem; color: var(--muted); margin-bottom: 8px; }
+  .drop-row select { margin-bottom: 10px; }
+  .drop-ok { color: #8ff0ac; font-size: 0.95rem; }
   input[type=file] {
     width: 100%;
     color: var(--muted);
@@ -233,6 +237,7 @@ const INSTALL_DISMISSED_KEY = "install_banner_dismissed";
 let session = null; // { name, pin }
 let trips = [];
 let messages = [];
+let equipmentLocations = []; // known drop-off spots, for the Drop Trailer picker
 let busy = false;
 // The browser's own install flow, captured so we can offer it from our own
 // styled banner instead of whatever automatic prompt Chrome shows. Only
@@ -393,6 +398,18 @@ async function fetchMessages() {
     messages = await callRpc("get_driver_messages", { p_driver_name: session.name, p_pin: session.pin });
   } catch (e) {
     // Leave whatever we had before; the messages card will just show that.
+  }
+}
+
+async function fetchEquipmentLocations() {
+  // Same reasoning as fetchMessages above - a driver who can't reach this
+  // list yet should still see everything else; they'd just see no
+  // locations to choose from until the next successful refresh.
+  try {
+    const rows = await callRpc("driver_list_equipment_locations", { p_driver_name: session.name, p_pin: session.pin });
+    equipmentLocations = rows.map((r) => r.name).filter(Boolean);
+  } catch (e) {
+    // Leave whatever we had before.
   }
 }
 
@@ -666,6 +683,7 @@ async function doLogin() {
     saveSession(session);
     trips = data || [];
     await fetchMessages();
+    await fetchEquipmentLocations();
     render();
     openPendingTempTripIfAny();
     subscribeToPush(); // quietly refresh the subscription if already allowed
@@ -692,6 +710,7 @@ async function refreshTrips() {
   try {
     trips = await callRpc("get_my_trips", { p_driver_name: session.name, p_pin: session.pin });
     await fetchMessages();
+    await fetchEquipmentLocations();
   } catch (e) {
     await showAlert(friendlyError(e.message));
   }
@@ -919,6 +938,10 @@ function renderTripCard(t) {
     body.appendChild(renderBillRow(t));
   }
 
+  if (isActing && !isPendingRelay && t.status === "delivered" && t.trailer) {
+    body.appendChild(renderDropTrailerRow(t));
+  }
+
   if (isActing && !isPendingRelay && t.status === "delivered") {
     const clearBtn = el(`<button class="secondary">Clear This Trip</button>`);
     clearBtn.addEventListener("click", async () => {
@@ -970,6 +993,55 @@ function renderBillRow(t) {
     }
   });
   row.appendChild(input);
+  return row;
+}
+
+function renderDropTrailerRow(t) {
+  if (t.trailer_dropped_at) {
+    return el(`
+      <div class="drop-row">
+        <div class="label">Trailer</div>
+        <div class="drop-ok">✓ ${escapeHtml(t.trailer)} dropped at ${escapeHtml(t.trailer_dropped_location || "")}</div>
+      </div>
+    `);
+  }
+  const row = el(`
+    <div class="drop-row">
+      <div class="label">Drop ${escapeHtml(t.trailer)} — where did you leave it?</div>
+      <select>
+        <option value="">Choose a location…</option>
+        ${equipmentLocations.map((loc) => `<option value="${escapeHtml(loc)}">${escapeHtml(loc)}</option>`).join("")}
+      </select>
+      <button class="secondary">Drop Trailer</button>
+      <div class="error"></div>
+    </div>
+  `);
+  const select = row.querySelector("select");
+  const btn = row.querySelector("button");
+  const errBox = row.querySelector(".error");
+  btn.addEventListener("click", async () => {
+    const location = select.value;
+    errBox.classList.remove("show");
+    if (!location) {
+      errBox.textContent = "Pick a location first.";
+      errBox.classList.add("show");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "Dropping…";
+    try {
+      await callRpc("driver_drop_trailer", {
+        p_driver_name: session.name, p_pin: session.pin,
+        p_trip_id: t.trip_id, p_location: location,
+      });
+      await refreshTrips();
+    } catch (e) {
+      errBox.textContent = friendlyError(e.message);
+      errBox.classList.add("show");
+      btn.disabled = false;
+      btn.textContent = "Drop Trailer";
+    }
+  });
   return row;
 }
 
